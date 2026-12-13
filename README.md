@@ -4,13 +4,14 @@ Control Philips Hue lights from an MCP client over Streamable HTTP. A single
 Go container handles OAuth, talks to the bridge over local HTTPS, and runs
 timed animations without further requests from the client. No idle polling.
 
-The included configuration uses **Infomaniak OpenID Connect** and allows one
-account. All 19 tools, including writes, are available to that account.
+Sign in with an **OpenID Connect (OIDC)** provider such as Google or
+Infomaniak. Infomaniak is the default, not a requirement. The included
+configuration allows one account to use all 19 tools, including writes.
 
 ## Quick start
 
 You need a Hue Bridge with the local v2 API, Docker Compose, a reverse proxy
-with a public HTTPS hostname, and an Infomaniak OAuth application.
+with a public HTTPS hostname, and a web client registered with your OIDC provider.
 
 ```sh
 git clone https://github.com/pashol/mcp-hue.git
@@ -21,18 +22,47 @@ cp .env.example .env
 openssl rand -hex 32
 ```
 
-### 1. Configure OAuth
+### 1. Configure OAuth and choose a sign-in provider
+
+MCP clients use OAuth to access the server. The server uses OIDC to identify
+the person signing in by their `sub` (subject) claim. An OAuth-only provider
+without OIDC is not a drop-in replacement for this configuration.
 
 Edit `.env`. Set `MCP_BASE_URL` to your external origin, e.g.
 `https://hue.example.org`, without `/mcp` or a trailing slash. Store the random
 value above as `MCP_OAUTH_SECRET`. Keep it and the `oauth` volume across upgrades.
 
-In Infomaniak Manager register a web application with the exact redirect URI
-`https://hue.example.org/login/callback` (replace the hostname). Set
-`OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` and `INFOMANIAK_SUB`. The last value
-is the account's `sub` claim, not its email or organization ID. If unknown,
+Register `https://hue.example.org/login/callback` as the exact redirect URI
+(replace the hostname with your own):
+
+Choose the provider in `.env`. No YAML edits are needed.
+
+| Provider | Register in | `OIDC_PROVIDER` | `OIDC_ISSUER` |
+|---|---|---|---|
+| Infomaniak (default) | Infomaniak Manager | `Infomaniak` | `https://login.infomaniak.com` |
+| Google | Google Cloud → OAuth client → Web application | `Google` | `https://accounts.google.com` |
+
+For another OIDC provider, use its exact discovery `issuer` URL and a
+descriptive name for the sign-in button. The server requests `openid profile`.
+For example, a Google setup in `.env` looks like this:
+
+```dotenv
+OIDC_PROVIDER=Google
+OIDC_ISSUER=https://accounts.google.com
+OIDC_CLIENT_ID=your-client-id.apps.googleusercontent.com
+OIDC_CLIENT_SECRET=your-client-secret
+OIDC_ALLOWED_SUB=your-google-subject
+```
+
+`OIDC_ALLOWED_SUB` is the selected provider's `sub` claim for your account.
+Do not reuse another provider's subject ID or enter an email address. If unknown,
 start with a random nonmatching value. Sign in yourself, check your subject
 on the denial page, update `.env`, then run `docker compose up -d` again.
+
+Existing Infomaniak installations can keep `INFOMANIAK_SUB` as a fallback.
+`OIDC_ALLOWED_SUB` takes precedence. When switching providers, remove
+`INFOMANIAK_SUB`, replace the client credentials and subject, and rotate
+`MCP_OAUTH_SECRET` to sign out previously authorized clients.
 
 ### 2. Pair the bridge
 

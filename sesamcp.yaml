@@ -2,13 +2,13 @@ service_name: Philips Hue
 instructions: Inspect errors even on HTTP 200. Report nonempty errors or job status failed as failures. Running means accepted, not completed. Keep job_id for stop_effect. Never infer success from HTTP status alone. Source code for this modified service is available at https://github.com/pashol/mcp-hue.
 login:
   oidc:
-    issuer: https://login.infomaniak.com
-    name: Infomaniak
+    issuer: "${OIDC_ISSUER:-https://login.infomaniak.com}"
+    name: "${OIDC_PROVIDER:-Infomaniak}"
     scopes: [openid, profile]
     client_id: ${OIDC_CLIENT_ID}
     client_secret: ${OIDC_CLIENT_SECRET}
     user_claim: sub
-    allowed_users: ["${INFOMANIAK_SUB}"]
+    allowed_users: ["${OIDC_ALLOWED_SUB:-${INFOMANIAK_SUB}}"]
 openapi:
   api_url: https://${HUE_HOST}/clip/v2/resource
   spec: {file: hue.yaml}

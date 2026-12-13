@@ -33,7 +33,7 @@ jobs:
           MCP_OAUTH_SECRET: test-only
           OIDC_CLIENT_ID: test-only
           OIDC_CLIENT_SECRET: test-only
-          INFOMANIAK_SUB: test-only
+          OIDC_ALLOWED_SUB: test-only
           HUE_KEY: test-only
         run: |
           if git ls-files | grep -E '(^|/)(s\.txt|token\.txt|\.env|.*\.(key|pem))$'; then exit 1; fi

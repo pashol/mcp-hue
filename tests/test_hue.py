@@ -1,6 +1,7 @@
 """Linux Docker integration; wire is SesaMCP v0.7.0's conformance client."""
 import json
 import hashlib
+import os
 import secrets
 import socket
 import ssl
@@ -16,6 +17,51 @@ import httpx
 import yaml
 from argon2 import PasswordHasher
 from wire import Server, body_of
+
+
+class ProviderConfig(unittest.TestCase):
+    def compose(self, **settings):
+        env = {k: v for k, v in os.environ.items()
+               if not k.startswith(("OIDC_", "INFOMANIAK_", "MCP_", "HUE_"))}
+        env.update(MCP_OAUTH_SECRET=secrets.token_hex(32), OIDC_CLIENT_ID="test",
+                   OIDC_CLIENT_SECRET="test", HUE_KEY="test", **settings)
+        env.update(MCP_BASE_URL="https://hue.example.org", HUE_HOST="bridge.example.org",
+                   HUE_IP="192.0.2.10")
+        return subprocess.run(["docker", "compose", "--env-file", "/dev/null",
+                               "config", "--format", "json"], env=env,
+                              text=True, capture_output=True)
+
+    def test_providers(self):
+        for provider, issuer, subject, settings in [
+            ("Infomaniak", "https://login.infomaniak.com", "123", {"INFOMANIAK_SUB": "123"}),
+            ("Google", "https://accounts.google.com", "456",
+             {"OIDC_PROVIDER": "Google", "OIDC_ISSUER": "https://accounts.google.com",
+              "OIDC_ALLOWED_SUB": "456"}),
+        ]:
+            with self.subTest(provider=provider):
+                result = self.compose(**settings)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                service = json.loads(result.stdout)["services"]["hue"]
+                env = service["environment"]
+                self.assertEqual(env.get("OIDC_ISSUER"), issuer)
+                self.assertEqual(env.get("OIDC_PROVIDER"), provider)
+                self.assertEqual(env.get("OIDC_ALLOWED_SUB"), subject)
+                cmd = ["docker", "run", "--rm", "--network=none"]
+                for key, value in env.items():
+                    cmd.extend(["-e", f"{key}={value}"])
+                for name in ("hue.yaml", "sesamcp.yaml"):
+                    cmd.extend(["-v", f"{Path(name).resolve()}:/config/{name}:ro"])
+                subprocess.run(cmd + [service["image"], "sesamcp", "check",
+                                      "/config/sesamcp.yaml"], check=True)
+
+    def test_new_subject_takes_precedence(self):
+        result = self.compose(OIDC_ALLOWED_SUB="new", INFOMANIAK_SUB="old")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        env = json.loads(result.stdout)["services"]["hue"]["environment"]
+        self.assertEqual(env["OIDC_ALLOWED_SUB"], "new")
+
+    def test_missing_subject(self):
+        self.assertNotEqual(self.compose().returncode, 0)
 
 
 class Bridge(BaseHTTPRequestHandler):
@@ -60,9 +106,7 @@ class Hue(unittest.TestCase):
         self.assertTrue(Path("sesamcp.yaml").is_file(), "missing Hue service")
         config = yaml.safe_load(Path("sesamcp.yaml").read_text())
         oidc = config["login"]["oidc"]
-        self.assertEqual(oidc["issuer"], "https://login.infomaniak.com")
         self.assertEqual(oidc["user_claim"], "sub")
-        self.assertEqual(oidc["allowed_users"], ["${INFOMANIAK_SUB}"])
         pw = secrets.token_hex()
         config["login"] = {"users": "test:" + PasswordHasher().hash(pw)}
         config["fields"] = [{"name": "user", "label": "User"},
