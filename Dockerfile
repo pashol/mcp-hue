@@ -4,13 +4,15 @@ ADD --checksum=sha256:dd104a578b98e7e637e14e1d49acfa1e6843caf36753d39c2a00f2cdda
 RUN tar xzf /source.tar.gz --strip-components=1
 WORKDIR /src/go
 RUN go mod download
-COPY hue_response.go internal/openapi/
+COPY hue_request.go hue_response.go internal/openapi/
 RUN sed -i '/^func appClient()/,/^}/s/t.DisableCompression = false/configureHueTLS(t)/' internal/service/service.go \
     && sed -i '/^func appClient()/,/^}/s/Transport: t,/Transport: newAnimationTransport(t),/' internal/service/service.go \
     && grep -q 'Transport: newAnimationTransport(t)' internal/service/service.go \
     && grep -q 'configureHueTLS(t)' internal/service/service.go \
     && sed -i '/^func ToResult(r \*Read, tool string)/a\    if failure := hueFailure(r); failure != nil { return failure, nil }' internal/openapi/answer.go \
-    && grep -q 'failure := hueFailure' internal/openapi/answer.go
+    && grep -q 'failure := hueFailure' internal/openapi/answer.go \
+    && sed -i '/^func Build(op /,/^}/s/return out, nil/return validateHueRequest(op, args, out)/' internal/openapi/request.go \
+    && grep -q 'return validateHueRequest' internal/openapi/request.go
 
 FROM build AS test
 RUN apk add --no-cache gcc musl-dev

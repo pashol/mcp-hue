@@ -6,7 +6,7 @@ timed animations without further requests from the client. No idle polling.
 
 Sign in with an **OpenID Connect (OIDC)** provider such as Google or
 Infomaniak. Infomaniak is the default, not a requirement. The included
-configuration allows one account to use all 19 tools, including writes.
+configuration allows one account to use all 44 tools, including writes and deletions.
 
 ## Quick start
 
@@ -132,10 +132,19 @@ Open `/mcps`, select **hue**, sign in, then try `list_lights`.
 | Discover | `list_lights`, `list_rooms`, `list_zones`, `list_scenes`, `list_devices` |
 | Read sensors | `list_motion`, `list_temperature`, `list_light_level`, `list_device_power` |
 | Control | `set_light`, `set_room`, `activate_scene` |
+| Light settings | `set_color_temperature`, `set_powerup`, `get_room_status` |
+| Scenes | `create_scene`, `update_scene`, `delete_scene` |
+| Rooms | `create_room`, `update_room`, `delete_room` |
+| Zones | `create_zone`, `update_zone`, `delete_zone` |
+| Devices | `rename_device`, `discover_devices`, `get_discovery_status` |
+| Automations | `list_automations`, `create_automation`, `update_automation`, `delete_automation` |
+| Switches and sensors | `list_behavior_scripts`, `configure_switch` |
+| Bridge | `get_bridge`, `update_bridge` |
+| Live events | `get_events`, `wait_for_event` |
 | Animate | `start_effect`, `color_loop`, `play_animation`, `flash`, `transition` |
 | Manage jobs | `effect_status`, `stop_effect` |
 
-For `set_room`, use the `rid` of the room's `grouped_light` service, not
+For `set_room` and `get_room_status`, use the `rid` of the room's `grouped_light` service, not
 the room ID. For animations, pass **individual powered light IDs** from
 `list_lights`. Check capabilities before requesting colors or native effects.
 
@@ -146,6 +155,16 @@ Example tool arguments (replace the example IDs):
   "set_room": {"grouped_light_id":"group-id","dimming":{"brightness":30}},
   "set_light": {"id":"light-a","on":{"on":true}},
   "activate_scene": {"id":"scene-id","recall":{"action":"active"}},
+  "create_scene": {"metadata":{"name":"Evening"},"group":{"rid":"room-id","rtype":"room"},"actions":[{"target":{"rid":"light-a","rtype":"light"},"action":{"on":{"on":true},"dimming":{"brightness":30},"color":{"xy":{"x":0.45,"y":0.4}}}}]},
+  "update_scene": {"id":"scene-id","metadata":{"name":"Dusk"}},
+  "create_room": {"metadata":{"name":"Bedroom","archetype":"bedroom"},"children":[{"rid":"device-id","rtype":"device"}]},
+  "update_zone": {"id":"zone-id","children":[{"rid":"light-a","rtype":"light"}]},
+  "set_color_temperature": {"id":"light-a","kelvin":2700},
+  "set_powerup": {"id":"light-a","powerup":{"preset":"powerfail"}},
+  "discover_devices": {"id":"discovery-id","action":{"action_type":"search"}},
+  "update_automation": {"id":"instance-id","enabled":false},
+  "update_bridge": {"owner_id":"bridge-device-id","metadata":{"name":"Home"}},
+  "wait_for_event": {"timeout_seconds":5},
   "start_effect": {"light_ids":["light-a"],"effect":"candle","duration":600},
   "color_loop": {"light_ids":["light-b"],"duration":60,"interval_ms":1200},
   "play_animation": {"light_ids":["light-a","light-b"],"steps":[{"brightness":80},{"brightness":20}],"duration":15},
@@ -155,6 +174,29 @@ Example tool arguments (replace the example IDs):
   "stop_effect": {"job_id":"returned-job-id"}
 }
 ```
+
+### Managing bridge resources
+
+- To save current colors, read `list_lights` and copy writable states into
+  `actions` for the group's lights. Use XY or `color_temperature.mirek` as
+  appropriate. Supplying `actions` or `children` replaces the entire list.
+  Rooms contain devices; zones contain lights. Delete by resource `id`.
+- Kelvin is converted to nearest mirek (2000–6535 K; check the lamp's range).
+  Power-up presets are `safety`, `powerfail`, `last_on_state` and `custom`.
+- `get_discovery_status` supplies the discovery ID. Check it again after
+  starting a search and use `list_devices` for results. `update_bridge`
+  supports renaming only, via the owner device (`get_bridge` → `owner.rid`).
+- Use `list_behavior_scripts` to select a `script_id` and build `configuration`
+  according to its `configuration_schema`. Pass both plus `enabled` to
+  `create_automation`. `configure_switch` takes an existing behavior instance
+  `id` from `list_automations` and its full replacement `configuration`.
+  Available scripts and accepted settings depend on bridge firmware.
+- Each event call opens a new SSE stream, with no replay. `get_events`
+  collects one second of events. `wait_for_event` returns the first batch
+  within 1–25 seconds (default 10). An idle stream returns empty `data`;
+  malformed or oversized streams (over 1 MiB) fail.
+
+### Animation jobs
 
 Jobs run for 1–3600 seconds (default 60, or 2 for `flash`). One job can
 control 1–8 lights, with one active job per light. `play_animation` repeats

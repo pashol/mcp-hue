@@ -68,6 +68,16 @@ class Bridge(BaseHTTPRequestHandler):
     def do_GET(self):
         body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
         self.server.calls.append((self.path, self.headers, json.loads(body or "null")))
+        self.server.method = self.command
+        if self.path == "/eventstream/clip/v2":
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            if self.server.events is None:
+                time.sleep(1.2)
+            else:
+                self.wfile.write(self.server.events)
+            return
         if self.command == "PUT" and self.server.animate:
             for k, v in json.loads(body).items():
                 light = self.server.answer["data"][0]
@@ -81,6 +91,8 @@ class Bridge(BaseHTTPRequestHandler):
         self.wfile.write(json.dumps(self.server.answer).encode())
 
     do_PUT = do_GET
+    do_POST = do_GET
+    do_DELETE = do_GET
 
 
 class Hue(unittest.TestCase):
@@ -155,7 +167,7 @@ class Hue(unittest.TestCase):
 
     def test_resources(self):
         tools = self.start()
-        self.assertEqual(len(tools), 19)
+        self.assertEqual(len(tools), 44)
         for name, resource in dict(rooms="room", zones="zone", scenes="scene", devices="device",
                                    motion="motion", temperature="temperature",
                                    light_level="light_level", device_power="device_power").items():
@@ -180,6 +192,83 @@ class Hue(unittest.TestCase):
         result = self.client.call(self.token, name, **args)
         self.assertNotIn(self.key, str(result))
         return result["content"][0]["text"]
+
+    def test_management(self):
+        self.start()
+
+        def check(name, method, path, payload=None, **args):
+            n = len(self.bridge.calls)
+            result = self.client.call(self.token, name, **args)
+            self.assertFalse(result.get("isError"), (name, result))
+            self.assertEqual(len(self.bridge.calls), n+1, name)
+            url, headers, body = self.bridge.calls[-1]
+            self.assertEqual(headers["hue-application-key"], self.key)
+            self.assertEqual((self.bridge.method, url, body),
+                             (method, "/clip/v2/resource/"+path, payload), name)
+
+        meta = {"name": "Abend"}
+        light = {"rid": "l1", "rtype": "light"}
+        for group, kind in [("room", "device"), ("zone", "light")]:
+            data = dict(metadata=dict(meta, archetype="bedroom"),
+                        children=[dict(rid="a", rtype=kind)])
+            check("create_"+group, "POST", group, data, **data)
+            check("update_"+group, "PUT", group+"/a", {"children": []}, id="a", children=[])
+            check("delete_"+group, "DELETE", group+"/a", id="a")
+        scene = dict(metadata=meta, group=dict(rid="a", rtype="zone"),
+                     actions=[dict(target=light, action={"on": {"on": False}})])
+        check("create_scene", "POST", "scene", scene, **scene)
+        check("update_scene", "PUT", "scene/a", dict(metadata=meta), id="a", metadata=meta)
+        check("delete_scene", "DELETE", "scene/a", id="a")
+        check("get_bridge", "GET", "bridge")
+        check("update_bridge", "PUT", "device/b", dict(metadata=meta), owner_id="b", metadata=meta)
+        check("rename_device", "PUT", "device/a", dict(metadata=meta), id="a", metadata=meta)
+        check("get_room_status", "GET", "grouped_light/g", grouped_light_id="g")
+        check("get_discovery_status", "GET", "zigbee_device_discovery")
+        search = dict(action=dict(action_type="search"))
+        check("discover_devices", "PUT", "zigbee_device_discovery/a", search, id="a", **search)
+        check("set_color_temperature", "PUT", "light/a", {"color_temperature": {"mirek": 370}},
+              id="a", kelvin=2700)
+        power = dict(powerup=dict(preset="powerfail"))
+        check("set_powerup", "PUT", "light/a", power, id="a", **power)
+        check("list_behavior_scripts", "GET", "behavior_script")
+        check("list_automations", "GET", "behavior_instance")
+        config = dict(configuration={"nested": [{"flag": False}]})
+        auto = dict(config, script_id="s", enabled=True)
+        check("create_automation", "POST", "behavior_instance", auto, **auto)
+        check("update_automation", "PUT", "behavior_instance/a", dict(enabled=False), id="a", enabled=False)
+        check("configure_switch", "PUT", "behavior_instance/a", config, id="a", **config)
+        check("delete_automation", "DELETE", "behavior_instance/a", id="a")
+        self.bridge.answer = {"errors": [{"description": "denied"}], "data": []}
+        self.assertIn("denied", self.call("delete_scene", id="a"))
+
+    def test_invalid_updates(self):
+        self.start()
+        for bad in ("..", "x/../room", "a?b"):
+            self.assertTrue(self.client.call(self.token, "delete_scene", id=bad).get("isError"))
+        for name, args in [("update_scene", {}), ("update_scene", {"actions": []}),
+                           ("update_room", {}), ("update_zone", {}), ("update_automation", {}),
+                           ("set_color_temperature", {"kelvin": 0})]:
+            with self.subTest(name=name, args=args):
+                self.assertTrue(self.client.call(self.token, name, id="a", **args).get("isError"))
+        self.assertFalse(self.bridge.calls)
+
+    def test_events(self):
+        self.start()
+        self.bridge.events = b': hello\n\nid: 1\ndata: [{"type":"update",\ndata: "data":[{"id":"l1"}]}]\n\n'
+        for tool in ("get_events", "wait_for_event"):
+            self.assertIn("l1", self.call(tool))
+            path, headers, _ = self.bridge.calls[-1]
+            self.assertEqual(path, "/eventstream/clip/v2")
+            self.assertEqual(headers["Accept"], "text/event-stream")
+            self.assertEqual(headers["hue-application-key"], self.key)
+        self.bridge.events = None
+        self.assertEqual(json.loads(self.call("wait_for_event", timeout_seconds=1))["data"], [])
+        for data in [b"data: malformed\n\n", b"data: [" + b" " * 1048576 + b"]\n\n",
+                     b'data: [{"secret":"' + self.key.encode() + b'"}]\n\n']:
+            self.bridge.events = data
+            result = self.client.call(self.token, "get_events")
+            self.assertTrue(result["isError"])
+            self.assertNotIn(self.key, str(result))
 
     def test_lights(self):
         tools = self.start()
