@@ -88,7 +88,10 @@ class Bridge(BaseHTTPRequestHandler):
         self.send_response(self.server.status)
         self.send_header("Content-Type", "application/json")
         self.end_headers()
-        self.wfile.write(json.dumps(self.server.answer).encode())
+        answer = self.server.answer
+        if self.command == "GET":
+            answer = self.server.lookups.get(self.path, answer)
+        self.wfile.write(json.dumps(answer).encode())
 
     do_PUT = do_GET
     do_POST = do_GET
@@ -161,6 +164,7 @@ class Hue(unittest.TestCase):
         return body_of(self.client.rpc("tools/list", token=self.token))["result"]["tools"]
 
     def setUp(self):
+        self.bridge.lookups = {}
         self.bridge.status = 200
         self.bridge.animate = False
         self.bridge.calls.clear()
@@ -221,7 +225,6 @@ class Hue(unittest.TestCase):
         check("update_scene", "PUT", "scene/a", dict(metadata=meta), id="a", metadata=meta)
         check("delete_scene", "DELETE", "scene/a", id="a")
         check("get_bridge", "GET", "bridge")
-        check("update_bridge", "PUT", "device/b", dict(metadata=meta), owner_id="b", metadata=meta)
         check("rename_device", "PUT", "device/a", dict(metadata=meta), id="a", metadata=meta)
         check("get_room_status", "GET", "grouped_light/g", grouped_light_id="g")
         check("get_discovery_status", "GET", "zigbee_device_discovery")
@@ -237,10 +240,58 @@ class Hue(unittest.TestCase):
         auto = dict(config, script_id="s", enabled=True)
         check("create_automation", "POST", "behavior_instance", auto, **auto)
         check("update_automation", "PUT", "behavior_instance/a", dict(enabled=False), id="a", enabled=False)
-        check("configure_switch", "PUT", "behavior_instance/a", config, id="a", **config)
         check("delete_automation", "DELETE", "behavior_instance/a", id="a")
         self.bridge.answer = {"errors": [{"description": "denied"}], "data": []}
         self.assertIn("denied", self.call("delete_scene", id="a"))
+
+    def test_guarded_targets(self):
+        self.start()
+        root = "/clip/v2/resource/"
+        bridge = dict(type="bridge", owner=dict(rtype="device", rid="b"))
+        instance = dict(type="behavior_instance", id="a", script_id="s")
+        script = dict(type="behavior_script", id="s", metadata=dict(name="Schedule"))
+        self.bridge.lookups = {
+            root+"bridge": dict(data=[bridge], errors=[]),
+            root+"behavior_instance/a": dict(data=[instance], errors=[]),
+            root+"behavior_script": dict(data=[script], errors=[]),
+        }
+        meta = dict(metadata={"name": "Home"})
+        cfg = dict(configuration={"nested": [{"flag": False}]})
+
+        def reject(tool, **args):
+            self.bridge.calls.clear()
+            self.assertTrue(self.client.call(self.token, tool, **args).get("isError"))
+            self.assertTrue(self.bridge.calls)
+            self.assertTrue(all(body is None for _, _, body in self.bridge.calls))
+            self.assertEqual(self.bridge.method, "GET")
+
+        reject("configure_switch", id="a", **cfg)
+        reject("update_bridge", owner_id="lamp", **meta)
+        script["metadata"]["name"] = "Hue Accessories"
+        script["id"] = "other"
+        reject("configure_switch", id="a", **cfg)
+        script["id"] = "s"
+        for resource, tool, args in [
+            ("bridge", "update_bridge", dict(owner_id="b", **meta)),
+            ("behavior_instance/a", "configure_switch", dict(id="a", **cfg)),
+            ("behavior_script", "configure_switch", dict(id="a", **cfg)),
+        ]:
+            lookup = self.bridge.lookups[root+resource]
+            lookup["errors"] = [{"description": "denied"}]
+            reject(tool, **args)
+            lookup["errors"] = []
+        for tool, args, target, body in [
+            ("update_bridge", dict(owner_id="b", **meta), "device/b", meta),
+            ("configure_switch", dict(id="a", **cfg), "behavior_instance/a", cfg),
+        ]:
+            self.bridge.calls.clear()
+            result = self.client.call(self.token, tool, **args)
+            self.assertFalse(result.get("isError"), result)
+            self.assertEqual(self.bridge.method, "PUT")
+            self.assertEqual([(p, b) for p, _, b in self.bridge.calls if b is not None],
+                             [(root+target, body)])
+            for _, headers, _ in self.bridge.calls:
+                self.assertEqual(headers["hue-application-key"], self.key)
 
     def test_invalid_updates(self):
         self.start()

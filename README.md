@@ -189,11 +189,15 @@ Example tool arguments (replace the example IDs):
 - `get_discovery_status` supplies the discovery ID. Check it again after
   starting a search and use `list_devices` for results. `update_bridge`
   supports renaming only, via the owner device (`get_bridge` → `owner.rid`).
+  The server checks this ownership before each rename.
 - Use `list_behavior_scripts` to select a `script_id` and build `configuration`
   according to its `configuration_schema`. Pass both plus `enabled` to
   `create_automation`. `configure_switch` takes an existing behavior instance
   `id` from `list_automations` and its full replacement `configuration`.
-  Available scripts and accepted settings depend on bridge firmware.
+  Before writing, the server resolves the instance's `script_id` against
+  bridge scripts. Only `Hue Accessories`, `Tap Switch`, `Motion Sensor` and
+  `Contact Sensor` are recognized. Unknown scripts or failed lookups block
+  the write. Available scripts and settings depend on bridge firmware.
 - Each event call opens a new SSE stream, with no replay. `get_events`
   collects one second of events. `wait_for_event` returns the first batch
   within 1–25 seconds (default 10). An idle stream returns empty `data`;

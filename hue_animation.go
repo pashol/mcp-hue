@@ -78,6 +78,8 @@ func (t *animationTransport) RoundTrip(r *http.Request) (*http.Response, error) 
 	// OpenAPI allows only one PUT per path. Map alternate tool schemas
 	// onto the same bridge endpoint without changing the caller's request.
 	if r.Method == "PUT" {
+		t.writes.Lock()
+		defer t.writes.Unlock()
 		resource, id, ok := strings.Cut(strings.TrimPrefix(r.URL.Path, hueRoot), "/")
 		if target := hueAliases[resource]; target != "" && ok {
 			if id == "" || id == "." || id == ".." || strings.Contains(id, "/") {
@@ -85,6 +87,12 @@ func (t *animationTransport) RoundTrip(r *http.Request) (*http.Response, error) 
 					r.Body.Close()
 				}
 				return nil, errors.New("invalid Hue ID")
+			}
+			if err := t.verifyTarget(r, resource, id); err != nil {
+				if r.Body != nil {
+					r.Body.Close()
+				}
+				return hueLocalResult(r, nil, err)
 			}
 			r = r.Clone(r.Context())
 			r.URL.Path, r.URL.RawPath = hueRoot+target+"/"+id, ""
@@ -106,10 +114,6 @@ func (t *animationTransport) RoundTrip(r *http.Request) (*http.Response, error) 
 	}
 	const prefix = hueRoot + "_effects/"
 	if !strings.HasPrefix(r.URL.Path, prefix) {
-		if r.Method == "PUT" {
-			t.writes.Lock()
-			defer t.writes.Unlock()
-		}
 		return t.base.RoundTrip(r)
 	}
 	if r.Body != nil {
@@ -121,6 +125,10 @@ func (t *animationTransport) RoundTrip(r *http.Request) (*http.Response, error) 
 	if r.Method == "POST" && r.Body != nil && json.NewDecoder(io.LimitReader(r.Body, 65536)).Decode(&args) == nil {
 		result, err = t.command(strings.TrimPrefix(r.URL.Path, prefix), args)
 	}
+	return hueLocalResult(r, result, err)
+}
+
+func hueLocalResult(r *http.Request, result any, err error) (*http.Response, error) {
 	data, failures := []any{}, []any{}
 	if err != nil {
 		failures = append(failures, map[string]string{"description": err.Error()})
