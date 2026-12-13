@@ -1,6 +1,7 @@
 *
 !hue_response.go
 !hue_tls.go
+!hue_events.go
 !hue_animation.go
 !hue_animation_test.go
 !LICENSE

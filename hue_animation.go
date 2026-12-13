@@ -72,6 +72,9 @@ func newAnimationTransport(base http.RoundTripper) http.RoundTripper {
 }
 
 func (t *animationTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.URL.Path == hueRoot+"_events" || r.URL.Path == hueRoot+"_events/wait" {
+		return t.readEvents(r)
+	}
 	// OpenAPI allows only one PUT per path. Map alternate tool schemas
 	// onto the same bridge endpoint without changing the caller's request.
 	if r.Method == "PUT" {
@@ -130,11 +133,11 @@ func (t *animationTransport) RoundTrip(r *http.Request) (*http.Response, error) 
 }
 
 var hueAliases = map[string]string{
-	"_edit_scene": "scene",
-	"_kelvin": "light",
-	"_powerup": "light",
+	"_edit_scene":  "scene",
+	"_kelvin":      "light",
+	"_powerup":     "light",
 	"_bridge_name": "device",
-	"_switch": "behavior_instance",
+	"_switch":      "behavior_instance",
 }
 
 // Background calls use the same pinned transport, never a URL or token from tool arguments.

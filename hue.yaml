@@ -470,6 +470,23 @@ paths:
               properties:
                 configuration: *config
       responses: *result
+  /_events:
+    get:
+      operationId: get_events
+      summary: Collect new bridge events for one second (no history). Empty data means no events.
+      responses: *result
+  /_events/wait:
+    post:
+      operationId: wait_for_event
+      summary: Wait for the next bridge event batch. Default 10 seconds. Empty data means timeout.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                timeout_seconds: {type: integer, minimum: 1, maximum: 25}
+      responses: *result
   /_effects/start_effect:
     post:
       operationId: start_effect

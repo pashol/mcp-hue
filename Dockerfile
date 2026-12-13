@@ -14,11 +14,11 @@ RUN sed -i '/^func appClient()/,/^}/s/t.DisableCompression = false/configureHueT
 
 FROM build AS test
 RUN apk add --no-cache gcc musl-dev
-COPY hue_tls.go hue_animation*.go internal/service/
+COPY hue_tls.go hue_events.go hue_animation*.go internal/service/
 RUN --mount=type=cache,target=/root/.cache/go-build go test -race ./internal/service -run TestHueAnimation -v
 
 FROM build AS compile
-COPY hue_tls.go hue_animation.go internal/service/
+COPY hue_tls.go hue_events.go hue_animation.go internal/service/
 ARG TARGETOS TARGETARCH
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath \
        -ldflags="-s -w -X github.com/marceltov/sesamcp/go/internal/service.Version=0.7.0-hue2" \
