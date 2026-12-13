@@ -85,6 +85,20 @@ func (t *animationTransport) RoundTrip(r *http.Request) (*http.Response, error) 
 			}
 			r = r.Clone(r.Context())
 			r.URL.Path, r.URL.RawPath = hueRoot+target+"/"+id, ""
+			if resource == "_kelvin" {
+				var input struct{ Kelvin int }
+				if r.Body == nil {
+					return nil, errors.New("missing kelvin")
+				}
+				defer r.Body.Close()
+				if json.NewDecoder(r.Body).Decode(&input) != nil || input.Kelvin < 2000 || input.Kelvin > 6535 {
+					return nil, errors.New("invalid kelvin")
+				}
+				mirek := math.Round(1e6 / float64(input.Kelvin))
+				body := fmt.Sprintf(`{"color_temperature":{"mirek":%.0f}}`, mirek)
+				r.Body = io.NopCloser(strings.NewReader(body))
+				r.ContentLength, r.GetBody = int64(len(body)), nil
+			}
 		}
 	}
 	const prefix = hueRoot + "_effects/"
@@ -117,6 +131,9 @@ func (t *animationTransport) RoundTrip(r *http.Request) (*http.Response, error) 
 
 var hueAliases = map[string]string{
 	"_edit_scene": "scene",
+	"_kelvin": "light",
+	"_powerup": "light",
+	"_bridge_name": "device",
 }
 
 // Background calls use the same pinned transport, never a URL or token from tool arguments.

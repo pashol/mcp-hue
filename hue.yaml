@@ -199,6 +199,12 @@ paths:
                         y: {type: number, minimum: 0, maximum: 1}
       responses: *result
   /grouped_light/{grouped_light_id}:
+    get:
+      operationId: get_room_status
+      summary: Read aggregate room light state using the grouped_light service rid from list_rooms
+      parameters:
+        - {name: grouped_light_id, in: path, required: true, schema: *rid}
+      responses: *result
     put:
       operationId: set_room
       summary: Change room lights using the grouped_light service rid from list_rooms, never the room ID
@@ -291,6 +297,112 @@ paths:
               properties:
                 metadata: *editGroup
                 children: *lights
+      responses: *result
+  /device/{id}:
+    put:
+      operationId: rename_device
+      summary: Rename a device by device ID
+      parameters: *ids
+      requestBody: &rename
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [metadata]
+              properties:
+                metadata: *metadata
+      responses: *result
+  /bridge:
+    get:
+      operationId: get_bridge
+      summary: Read bridge identity, owner and time zone
+      responses: *result
+  /_bridge_name/{owner_id}:
+    put:
+      operationId: update_bridge
+      summary: Rename the bridge using its owner.rid device ID from get_bridge
+      parameters:
+        - {name: owner_id, in: path, required: true, schema: *rid}
+      requestBody: *rename
+      responses: *result
+  /zigbee_device_discovery:
+    get:
+      operationId: get_discovery_status
+      summary: Read Zigbee search status and discovery resource ID
+      responses: *result
+  /zigbee_device_discovery/{id}:
+    put:
+      operationId: discover_devices
+      summary: Start Zigbee discovery using the ID from get_discovery_status. Check status then list_devices.
+      parameters: *ids
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action]
+              properties:
+                action:
+                  type: object
+                  required: [action_type]
+                  properties:
+                    action_type: {type: string, enum: [search]}
+                    search_codes: {type: array, maxItems: 10, items: {type: string}}
+      responses: *result
+  /_kelvin/{id}:
+    put:
+      operationId: set_color_temperature
+      summary: Set white temperature in kelvin by light ID within the lamp's supported mirek range
+      parameters: *ids
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [kelvin]
+              properties:
+                kelvin: {type: integer, minimum: 2000, maximum: 6535}
+      responses: *result
+  /_powerup/{id}:
+    put:
+      operationId: set_powerup
+      summary: Set light behavior after power loss. Only custom accepts additional settings.
+      parameters: *ids
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [powerup]
+              properties:
+                powerup:
+                  type: object
+                  required: [preset]
+                  properties:
+                    preset: {type: string, enum: [safety, powerfail, last_on_state, custom]}
+                    "on":
+                      type: object
+                      required: [mode]
+                      properties:
+                        mode: {type: string, enum: ["on", toggle, previous]}
+                        "on": *onState
+                    dimming:
+                      type: object
+                      required: [mode]
+                      properties:
+                        mode: {type: string, enum: [dimming, previous]}
+                        dimming: *brightness
+                    color:
+                      type: object
+                      required: [mode]
+                      properties:
+                        mode: {type: string, enum: [color_temperature, color, previous]}
+                        color: *xyColor
+                        color_temperature: *temperature
       responses: *result
   /_effects/start_effect:
     post:
