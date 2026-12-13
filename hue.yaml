@@ -404,6 +404,72 @@ paths:
                         color: *xyColor
                         color_temperature: *temperature
       responses: *result
+  /behavior_script:
+    get:
+      operationId: list_behavior_scripts
+      summary: Read available script IDs and configuration schemas for automations and switches
+      responses: *result
+  /behavior_instance:
+    get:
+      operationId: list_automations
+      summary: List behavior instances including switch and sensor mappings
+      responses: *result
+    post:
+      operationId: create_automation
+      summary: Create a behavior instance using a script ID and its configuration_schema from list_behavior_scripts
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [script_id, enabled, configuration]
+              properties:
+                script_id: *rid
+                enabled: {type: boolean}
+                metadata: *metadata
+                configuration: &config
+                  type: object
+                  additionalProperties: true
+                  description: Complete script-specific configuration matching configuration_schema
+      responses: *result
+  /behavior_instance/{id}:
+    delete:
+      operationId: delete_automation
+      summary: Permanently delete a behavior instance by ID
+      parameters: *ids
+      responses: *result
+    put:
+      operationId: update_automation
+      summary: Enable, disable, rename or reconfigure a behavior instance by ID
+      parameters: *ids
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              minProperties: 1
+              properties:
+                enabled: {type: boolean}
+                metadata: *metadata
+                configuration: *config
+      responses: *result
+  /_switch/{id}:
+    put:
+      operationId: configure_switch
+      summary: Replace configuration of an existing switch or sensor behavior instance. Use list_automations for its ID and list_behavior_scripts for the schema.
+      parameters: *ids
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [configuration]
+              properties:
+                configuration: *config
+      responses: *result
   /_effects/start_effect:
     post:
       operationId: start_effect

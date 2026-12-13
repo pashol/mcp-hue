@@ -134,6 +134,7 @@ var hueAliases = map[string]string{
 	"_kelvin": "light",
 	"_powerup": "light",
 	"_bridge_name": "device",
+	"_switch": "behavior_instance",
 }
 
 // Background calls use the same pinned transport, never a URL or token from tool arguments.
