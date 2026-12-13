@@ -38,6 +38,8 @@ jobs:
         run: |
           if git ls-files | grep -E '(^|/)(s\.txt|token\.txt|\.env|.*\.(key|pem))$'; then exit 1; fi
           docker compose --env-file .env.example config -q
+          docker compose --env-file .env.example config | grep -q 'image: ghcr.io/pashol/mcp-hue:latest'
+          docker compose --env-file .env.example config | grep -q 'pull_policy: always'
       - name: Go race tests
         run: docker buildx build --target test --output=type=cacheonly .
       - name: Build test image
