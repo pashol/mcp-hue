@@ -4,6 +4,10 @@ Control Philips Hue lights from an MCP client over Streamable HTTP. A single
 Go container handles OAuth, talks to the bridge over local HTTPS, and runs
 timed animations without further requests from the client. No idle polling.
 
+Save scenes on the bridge, manage rooms and zones, configure automations,
+and listen for live changes. See [Tools](#tools) for examples and supported
+bridge settings.
+
 Sign in with an **OpenID Connect (OIDC)** provider such as Google or
 Infomaniak. Infomaniak is the default, not a requirement. The included
 configuration allows one account to use all 44 tools, including writes and deletions.
@@ -111,6 +115,11 @@ docker compose up -d
 The image is `ghcr.io/pashol/mcp-hue:latest` for Linux AMD64 and ARM64.
 To build locally instead of pulling, run `docker build -t ghcr.io/pashol/mcp-hue:latest .`
 and `docker compose up -d --pull never`.
+
+**Upgrading from 19 tools:** Update the container image and the mounted
+`hue.yaml` together. The new tools use routes handled by the updated Go
+transport. Stop active animation jobs before restarting, then reconnect
+your MCP client and check that it lists 44 tools.
 
 Proxy the **whole origin**, including discovery, OAuth and login routes, to
 `http://127.0.0.1:18081`. Forward the original host and scheme. The default
