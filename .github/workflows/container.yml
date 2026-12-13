@@ -1,0 +1,78 @@
+name: Test and publish
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: container-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  IMAGE: ghcr.io/pashol/mcp-hue
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Check public files and Compose
+        env:
+          MCP_OAUTH_SECRET: test-only
+          OIDC_CLIENT_ID: test-only
+          OIDC_CLIENT_SECRET: test-only
+          INFOMANIAK_SUB: test-only
+          HUE_KEY: test-only
+        run: |
+          if git ls-files | grep -E '(^|/)(s\.txt|token\.txt|\.env|.*\.(key|pem))$'; then exit 1; fi
+          docker compose --env-file .env.example config -q
+      - name: Go race tests
+        run: docker buildx build --target test --output=type=cacheonly .
+      - name: Build test image
+        run: docker buildx build --load -t "$IMAGE:latest" .
+      - name: OAuth, TLS and mock bridge integration tests
+        run: |
+          python -m pip install httpx argon2-cffi pyyaml
+          git clone --depth 1 --branch v0.7.0 https://github.com/Marceltov/sesamcp "$RUNNER_TEMP/sesa"
+          test "$(git -C "$RUNNER_TEMP/sesa" rev-parse HEAD)" = 4cac5846b56541e2d9a8f879582f64393249e2b4
+          PYTHONPATH="$RUNNER_TEMP/sesa/conformance" python -m unittest discover -s tests -v
+
+  publish:
+    needs: test
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && github.repository == 'pashol/mcp-hue'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          labels: org.opencontainers.image.revision=${{ github.sha }}
+          tags: |
+            ${{ env.IMAGE }}:latest
+            ${{ env.IMAGE }}:sha-${{ github.sha }}

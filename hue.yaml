@@ -1,0 +1,251 @@
+openapi: 3.0.3
+info: {title: Philips Hue, version: "2"}
+paths:
+  /light:
+    get:
+      operationId: list_lights
+      summary: List lights, state and supported colour capabilities
+      responses: &result
+        "200":
+          description: Inspect errors before using data
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: {type: array, items: {type: object}}
+                  errors: {type: array, items: {type: object}}
+  /room:
+    get:
+      operationId: list_rooms
+      summary: List rooms. Use services[].rid where rtype is grouped_light for set_room.
+      responses: *result
+  /zone:
+    get:
+      operationId: list_zones
+      summary: List zones and their services
+      responses: *result
+  /scene:
+    get:
+      operationId: list_scenes
+      summary: List scenes and associated groups
+      responses: *result
+  /device:
+    get:
+      operationId: list_devices
+      summary: List devices and service IDs
+      responses: *result
+  /motion:
+    get:
+      operationId: list_motion
+      summary: Read motion sensors
+      responses: *result
+  /temperature:
+    get:
+      operationId: list_temperature
+      summary: Read temperature sensors in Celsius
+      responses: *result
+  /light_level:
+    get:
+      operationId: list_light_level
+      summary: Read logarithmic Hue light levels
+      responses: *result
+  /device_power:
+    get:
+      operationId: list_device_power
+      summary: List battery levels and status
+      responses: *result
+  /light/{id}:
+    put:
+      operationId: set_light
+      summary: Change a light by light ID. Send only requested properties.
+      parameters: &ids
+        - {name: id, in: path, required: true, schema: {type: string}}
+      requestBody: &state
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              minProperties: 1
+              additionalProperties: false
+              properties:
+                "on":
+                  type: object
+                  required: ["on"]
+                  properties:
+                    "on": {type: boolean}
+                dimming:
+                  type: object
+                  required: [brightness]
+                  properties:
+                    brightness: {type: number, minimum: 0, maximum: 100}
+                color:
+                  type: object
+                  required: [xy]
+                  properties:
+                    xy:
+                      type: object
+                      required: [x, y]
+                      properties:
+                        x: {type: number, minimum: 0, maximum: 1}
+                        y: {type: number, minimum: 0, maximum: 1}
+      responses: *result
+  /grouped_light/{grouped_light_id}:
+    put:
+      operationId: set_room
+      summary: Change room lights using the grouped_light service rid from list_rooms, never the room ID
+      parameters:
+        - {name: grouped_light_id, in: path, required: true, schema: {type: string}}
+      requestBody: *state
+      responses: *result
+  /scene/{id}:
+    put:
+      operationId: activate_scene
+      summary: Recall a scene by scene ID with recall.action set to active
+      parameters: *ids
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [recall]
+              properties:
+                recall:
+                  type: object
+                  required: [action]
+                  properties:
+                    action: {type: string, enum: [active]}
+      responses: *result
+  /_effects/start_effect:
+    post:
+      operationId: start_effect
+      summary: Start a timed native effect on powered lights supporting it. Returns a job_id.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [light_ids, effect]
+              properties:
+                light_ids: &lights
+                  type: array
+                  minItems: 1
+                  maxItems: 8
+                  uniqueItems: true
+                  items: {type: string}
+                  description: IDs of powered individual lights from list_lights, not room IDs
+                duration: &duration
+                  type: integer
+                  minimum: 1
+                  maximum: 3600
+                  default: 60
+                  description: Duration in seconds
+                effect: {type: string, enum: [candle, sparkle, glisten]}
+      responses: *result
+  /_effects/color_loop:
+    post:
+      operationId: color_loop
+      summary: Cycle rainbow colors on XY lights, then restore. Returns a job_id.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [light_ids]
+              properties:
+                light_ids: *lights
+                duration: *duration
+                interval_ms: &interval
+                  type: integer
+                  minimum: 200
+                  maximum: 10000
+                  default: 800
+                  description: Milliseconds per step, extended if needed for bridge rate limit
+      responses: *result
+  /_effects/play_animation:
+    post:
+      operationId: play_animation
+      summary: Repeat steps, offset by one step per light in input order for a wave. Restore when done.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [light_ids, steps]
+              properties:
+                light_ids: *lights
+                duration: *duration
+                interval_ms: *interval
+                steps:
+                  type: array
+                  minItems: 1
+                  maxItems: 32
+                  items:
+                    type: object
+                    description: Provide brightness or xy or both
+                    properties:
+                      brightness: &percent {type: number, minimum: 1, maximum: 100}
+                      xy: &point
+                        type: object
+                        required: [x, y]
+                        properties:
+                          x: {type: number, minimum: 0, maximum: 1}
+                          y: {type: number, minimum: 0, maximum: 1}
+      responses: *result
+  /_effects/flash:
+    post:
+      operationId: flash
+      summary: Brief brightness pulse on powered lights, then restore
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [light_ids]
+              properties:
+                light_ids: *lights
+                duration: {type: integer, minimum: 1, maximum: 3600, default: 2, description: Seconds}
+      responses: *result
+  /_effects/transition:
+    post:
+      operationId: transition
+      summary: Fade to brightness or xy or both. Keep target on completion; restore on stop.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [light_ids]
+              properties:
+                light_ids: *lights
+                duration: *duration
+                brightness: *percent
+                xy: *point
+      responses: *result
+  /_effects/stop_effect:
+    post:
+      operationId: stop_effect
+      summary: Request cancellation by job_id. Restoration is asynchronous; check effect_status.
+      requestBody: &job
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [job_id]
+              properties:
+                job_id: {type: string}
+      responses: *result
+  /_effects/effect_status:
+    post:
+      operationId: effect_status
+      summary: Check a job by job_id. Treat status failed as a failure even when errors is empty.
+      requestBody: *job
+      responses: *result

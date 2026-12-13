@@ -1,0 +1,26 @@
+services:
+  hue:
+    container_name: mcp-hue
+    image: ghcr.io/pashol/mcp-hue:latest
+    restart: unless-stopped
+    ports:
+      - "${HUE_BIND:-127.0.0.1:18081}:8081"
+    environment:
+      MCP_BASE_URL: ${MCP_BASE_URL:?}
+      MCP_OAUTH_SECRET: ${MCP_OAUTH_SECRET:?}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:?}
+      OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:?}
+      INFOMANIAK_SUB: ${INFOMANIAK_SUB:?}
+      HUE_HOST: ${HUE_HOST:?}
+      HUE_KEY: ${HUE_KEY:?}
+      HUE_CERT_SHA256: ${HUE_CERT_SHA256:-}
+      SSL_CERT_DIR: /certs
+    extra_hosts:
+      - "${HUE_HOST:?}=${HUE_IP:?}"
+    volumes:
+      - ./certs:/certs:ro
+      - ./sesamcp.yaml:/config/sesamcp.yaml:ro
+      - ./hue.yaml:/config/hue.yaml:ro
+      - oauth:/data
+volumes:
+  oauth:
