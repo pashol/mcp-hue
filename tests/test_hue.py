@@ -85,7 +85,7 @@ class Bridge(BaseHTTPRequestHandler):
                     light[k]["status"] = v["effect"]
                 elif k != "dynamics":
                     light[k] = v
-        self.send_response(200)
+        self.send_response(self.server.status)
         self.send_header("Content-Type", "application/json")
         self.end_headers()
         self.wfile.write(json.dumps(self.server.answer).encode())
@@ -161,6 +161,7 @@ class Hue(unittest.TestCase):
         return body_of(self.client.rpc("tools/list", token=self.token))["result"]["tools"]
 
     def setUp(self):
+        self.bridge.status = 200
         self.bridge.animate = False
         self.bridge.calls.clear()
         self.bridge.answer = {"data": [{"id": "l1"}], "errors": []}
@@ -294,6 +295,16 @@ class Hue(unittest.TestCase):
         self.start(pin="0" * 64)
         self.assertTrue(self.client.call(self.token, "list_lights").get("isError"))
         self.assertFalse(self.bridge.calls)
+
+    def test_bridge_validation_error(self):
+        self.start()
+        self.bridge.status = 400
+        self.bridge.answer = {"errors": [{"description": "missing dimming"}], "data": []}
+        error = self.call("update_scene", id="a", metadata={"name":"test"})
+        self.assertIn("400", error)
+        self.assertIn("missing dimming", error)
+        self.bridge.answer["errors"][0]["description"] = self.key
+        self.assertNotIn(self.key, self.call("get_bridge"))
 
     def test_hue_error(self):
         self.start()

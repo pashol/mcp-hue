@@ -7,16 +7,25 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"strings"
 )
 
 func hueFailure(r *Read) *Result {
-	if !r.success() {
-		return TextResult(fmt.Sprintf("Hue HTTP %d", r.Status), true)
-	}
 	var envelope struct {
 		Errors []json.RawMessage `json:"errors"`
 	}
-	if json.Unmarshal(r.Body, &envelope) != nil || envelope.Errors == nil {
+	parseErr := json.Unmarshal(r.Body, &envelope)
+	if !r.success() {
+		message := fmt.Sprintf("Hue HTTP %d", r.Status)
+		var detail struct{ Description string }
+		if parseErr == nil && len(envelope.Errors) > 0 &&
+			json.Unmarshal(envelope.Errors[0], &detail) == nil && detail.Description != "" &&
+			!strings.Contains(detail.Description, os.Getenv("HUE_KEY")) {
+			message += ": " + detail.Description
+		}
+		return TextResult(message, true)
+	}
+	if parseErr != nil || envelope.Errors == nil {
 		return TextResult("Invalid Hue response", true)
 	}
 	// Check decoded JSON too, in case the bridge used Unicode escapes.

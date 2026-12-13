@@ -177,8 +177,11 @@ Example tool arguments (replace the example IDs):
 
 ### Managing bridge resources
 
-- To save current colors, read `list_lights` and copy writable states into
-  `actions` for the group's lights. Use XY or `color_temperature.mirek` as
+- To save current colors, read `list_lights` and supply exactly one action per
+  light in the group, including lights that should be off. The example above
+  assumes a one-light room. For rooms, match each light's `owner.rid` against
+  the room's device children. For zones, use the light children directly.
+  Copy writable states only. Use XY or `color_temperature.mirek` as
   appropriate. Supplying `actions` or `children` replaces the entire list.
   Rooms contain devices; zones contain lights. Delete by resource `id`.
 - Kelvin is converted to nearest mirek (2000–6535 K; check the lamp's range).

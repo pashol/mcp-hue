@@ -75,7 +75,7 @@ paths:
   /scene:
     post:
       operationId: create_scene
-      summary: Save a static scene for a room or zone. Supply explicit light states from list_lights.
+      summary: Save a static scene. Include exactly one action for every light in the room or zone, even lights that should be off.
       requestBody:
         required: true
         content:
@@ -239,7 +239,7 @@ paths:
   /_edit_scene/{id}:
     put:
       operationId: update_scene
-      summary: Rename a scene or replace its complete list of light actions without recalling it
+      summary: Rename without actions, or replace actions for every light in the group without recalling the scene
       parameters: *ids
       requestBody:
         required: true
