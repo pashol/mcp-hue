@@ -16,16 +16,123 @@ paths:
                   data: {type: array, items: {type: object}}
                   errors: {type: array, items: {type: object}}
   /room:
+    post:
+      operationId: create_room
+      summary: Create a room with device references and a Hue archetype
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [metadata, children]
+              properties:
+                metadata: &groupMeta
+                  type: object
+                  required: [name, archetype]
+                  properties: &groupFields
+                    name: &name {type: string, minLength: 1}
+                    archetype: {type: string, description: Hue archetype such as bedroom or other}
+                children: &devices
+                  type: array
+                  items:
+                    type: object
+                    required: [rid, rtype]
+                    properties:
+                      rid: &rid {type: string, minLength: 1}
+                      rtype: {type: string, enum: [device]}
+      responses: *result
     get:
       operationId: list_rooms
       summary: List rooms. Use services[].rid where rtype is grouped_light for set_room.
       responses: *result
   /zone:
+    post:
+      operationId: create_zone
+      summary: Create a zone with light references and a Hue archetype
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [metadata, children]
+              properties:
+                metadata: *groupMeta
+                children: &lights
+                  type: array
+                  items: &light
+                    type: object
+                    required: [rid, rtype]
+                    properties:
+                      rid: *rid
+                      rtype: {type: string, enum: [light]}
+      responses: *result
     get:
       operationId: list_zones
       summary: List zones and their services
       responses: *result
   /scene:
+    post:
+      operationId: create_scene
+      summary: Save a static scene for a room or zone. Supply explicit light states from list_lights.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [metadata, group, actions]
+              properties:
+                metadata: &metadata
+                  type: object
+                  required: [name]
+                  properties:
+                    name: *name
+                group:
+                  type: object
+                  required: [rid, rtype]
+                  properties:
+                    rid: *rid
+                    rtype: {type: string, enum: [room, zone]}
+                actions: &actions
+                  type: array
+                  minItems: 1
+                  items:
+                    type: object
+                    required: [target, action]
+                    properties:
+                      target: *light
+                      action:
+                        type: object
+                        required: ["on"]
+                        properties:
+                          "on": &onState
+                            type: object
+                            required: ["on"]
+                            properties:
+                              "on": {type: boolean}
+                          dimming: &brightness
+                            type: object
+                            required: [brightness]
+                            properties:
+                              brightness: {type: number, minimum: 0, maximum: 100}
+                          color: &xyColor
+                            type: object
+                            required: [xy]
+                            properties:
+                              xy:
+                                type: object
+                                required: [x, y]
+                                properties:
+                                  x: {type: number, minimum: 0, maximum: 1}
+                                  y: {type: number, minimum: 0, maximum: 1}
+                          color_temperature: &temperature
+                            type: object
+                            required: [mirek]
+                            properties:
+                              mirek: {type: integer, minimum: 153, maximum: 500}
+      responses: *result
     get:
       operationId: list_scenes
       summary: List scenes and associated groups
@@ -100,6 +207,11 @@ paths:
       requestBody: *state
       responses: *result
   /scene/{id}:
+    delete:
+      operationId: delete_scene
+      summary: Permanently delete one scene by ID
+      parameters: *ids
+      responses: *result
     put:
       operationId: activate_scene
       summary: Recall a scene by scene ID with recall.action set to active
@@ -117,6 +229,68 @@ paths:
                   required: [action]
                   properties:
                     action: {type: string, enum: [active]}
+      responses: *result
+  /_edit_scene/{id}:
+    put:
+      operationId: update_scene
+      summary: Rename a scene or replace its complete list of light actions without recalling it
+      parameters: *ids
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              minProperties: 1
+              additionalProperties: false
+              properties:
+                metadata: *metadata
+                actions: *actions
+      responses: *result
+  /room/{id}:
+    delete:
+      operationId: delete_room
+      summary: Permanently delete a room by room ID
+      parameters: *ids
+      responses: *result
+    put:
+      operationId: update_room
+      summary: Change room metadata or replace all member devices
+      parameters: *ids
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              minProperties: 1
+              properties:
+                metadata: &editGroup
+                  type: object
+                  minProperties: 1
+                  properties: *groupFields
+                children: *devices
+      responses: *result
+  /zone/{id}:
+    delete:
+      operationId: delete_zone
+      summary: Permanently delete a zone by zone ID
+      parameters: *ids
+      responses: *result
+    put:
+      operationId: update_zone
+      summary: Change zone metadata or replace all member lights
+      parameters: *ids
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              minProperties: 1
+              properties:
+                metadata: *editGroup
+                children: *lights
       responses: *result
   /_effects/start_effect:
     post:

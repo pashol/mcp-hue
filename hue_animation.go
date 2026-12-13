@@ -72,6 +72,21 @@ func newAnimationTransport(base http.RoundTripper) http.RoundTripper {
 }
 
 func (t *animationTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	// OpenAPI allows only one PUT per path. Map alternate tool schemas
+	// onto the same bridge endpoint without changing the caller's request.
+	if r.Method == "PUT" {
+		resource, id, ok := strings.Cut(strings.TrimPrefix(r.URL.Path, hueRoot), "/")
+		if target := hueAliases[resource]; target != "" && ok {
+			if id == "" || id == "." || id == ".." || strings.Contains(id, "/") {
+				if r.Body != nil {
+					r.Body.Close()
+				}
+				return nil, errors.New("invalid Hue ID")
+			}
+			r = r.Clone(r.Context())
+			r.URL.Path, r.URL.RawPath = hueRoot+target+"/"+id, ""
+		}
+	}
 	const prefix = hueRoot + "_effects/"
 	if !strings.HasPrefix(r.URL.Path, prefix) {
 		if r.Method == "PUT" {
@@ -98,6 +113,10 @@ func (t *animationTransport) RoundTrip(r *http.Request) (*http.Response, error) 
 	b, _ := json.Marshal(map[string]any{"data": data, "errors": failures})
 	return &http.Response{StatusCode: 200, Status: "200 OK", Header: http.Header{"Content-Type": {"application/json"}},
 		Body: io.NopCloser(bytes.NewReader(b)), ContentLength: int64(len(b)), Request: r}, nil
+}
+
+var hueAliases = map[string]string{
+	"_edit_scene": "scene",
 }
 
 // Background calls use the same pinned transport, never a URL or token from tool arguments.
