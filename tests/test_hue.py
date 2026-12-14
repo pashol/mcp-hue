@@ -172,7 +172,7 @@ class Hue(unittest.TestCase):
 
     def test_resources(self):
         tools = self.start()
-        self.assertEqual(len(tools), 44)
+        self.assertEqual(len(tools), 45)
         for name, resource in dict(rooms="room", zones="zone", scenes="scene", devices="device",
                                    motion="motion", temperature="temperature",
                                    light_level="light_level", device_power="device_power").items():
@@ -367,6 +367,32 @@ class Hue(unittest.TestCase):
         self.start()
         self.bridge.answer = {"data": [{"message": "echo " + self.key}], "errors": []}
         self.assertNotIn(self.key, str(self.client.call(self.token, "list_lights")))
+
+    def test_play_group_animation(self):
+        name = "play_group_animation"
+        self.assertIn(name, [tool["name"] for tool in self.start()])
+        self.assertTrue(self.client.call(self.token, name, grouped_light_id="g",
+                                         steps=[{"on": False}]).get("isError"))
+        self.assertFalse(self.bridge.calls)
+        root = "/clip/v2/resource/"
+        self.bridge.animate = True
+        self.bridge.lookups = {
+            root+"grouped_light/g": {"errors": [], "data": [
+                {"id": "g", "owner": {"rtype": "zone", "rid": "z"}}]},
+            root+"zone/z": {"errors": [], "data": [
+                {"id": "z", "children": [{"rtype": "light", "rid": "l1"}]}]},
+        }
+        self.bridge.answer["data"][0]["on"] = {"on": True}
+        job = json.loads(self.call(name, grouped_light_id="g",
+                                   steps=[{"on": False, "duration_ms": 200}]))["data"][0]
+        for _ in range(30):
+            state = json.loads(self.call("effect_status", job_id=job["job_id"]))["data"][0]
+            if state["status"] != "running":
+                break
+            time.sleep(.1)
+        self.assertEqual(state["status"], "finished", state)
+        self.assertEqual([(path, body["on"]["on"]) for path, _, body in self.bridge.calls if body],
+                         [(root+"grouped_light/g", False), (root+"light/l1", True)])
 
     def test_animations(self):
         self.start()

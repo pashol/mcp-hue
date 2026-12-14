@@ -10,7 +10,7 @@ bridge settings.
 
 Sign in with an **OpenID Connect (OIDC)** provider such as Google or
 Infomaniak. Infomaniak is the default, not a requirement. The included
-configuration allows one account to use all 44 tools, including writes and deletions.
+configuration allows one account to use all 45 tools, including writes and deletions.
 
 ## Quick start
 
@@ -116,10 +116,10 @@ The image is `ghcr.io/pashol/mcp-hue:latest` for Linux AMD64 and ARM64.
 To build locally instead of pulling, run `docker build -t ghcr.io/pashol/mcp-hue:latest .`
 and `docker compose up -d --pull never`.
 
-**Upgrading from 19 tools:** Update the container image and the mounted
+**Upgrading:** Update the container image and the mounted
 `hue.yaml` together. The new tools use routes handled by the updated Go
 transport. Stop active animation jobs before restarting, then reconnect
-your MCP client and check that it lists 44 tools.
+your MCP client and check that it lists 45 tools.
 
 Proxy the **whole origin**, including discovery, OAuth and login routes, to
 `http://127.0.0.1:18081`. Forward the original host and scheme. The default
@@ -150,7 +150,7 @@ Open `/mcps`, select **hue**, sign in, then try `list_lights`.
 | Switches and sensors | `list_behavior_scripts`, `configure_switch` |
 | Bridge | `get_bridge`, `update_bridge` |
 | Live events | `get_events`, `wait_for_event` |
-| Animate | `start_effect`, `color_loop`, `play_animation`, `flash`, `transition` |
+| Animate | `start_effect`, `color_loop`, `play_animation`, `play_group_animation`, `flash`, `transition` |
 | Manage jobs | `effect_status`, `stop_effect` |
 
 For `set_room` and `get_room_status`, use the `rid` of the room's `grouped_light` service, not
@@ -214,7 +214,7 @@ Example tool arguments (replace the example IDs):
 
 ### Animation jobs
 
-Jobs run for 1–3600 seconds (default 60, or 2 for `flash`). One job can
+Individual-light jobs run for 1–3600 seconds (default 60, or 2 for `flash`). One job can
 control 1–8 lights, with one active job per light. `play_animation` repeats
 1–32 steps, offset by one step per light. Native effects include `candle`,
 `sparkle` and `glisten`. Animation writes are limited to five per second in
@@ -225,6 +225,42 @@ or `failed`. Cancellation and restoration are asynchronous. Jobs attempt to
 restore the original values unless a manual override is detected. Successful
 transitions keep their target. Stop jobs before restarting: job state is in
 memory and lights can remain at the last setting.
+
+### Synchronized group pulses
+
+For `play_group_animation`, use the `grouped_light` service `rid` from
+`list_rooms` or `list_zones`. The group must contain 1–8 lights. Keep its
+membership fixed during playback. Each of 1–32 steps sends one group command
+with zero transition. `on` and `duration_ms` (at least 200) are required;
+`brightness` (1–100) is optional. `repeat` counts entire cycles (default 1).
+Scheduled time including repeats cannot exceed one hour. Per-light checks,
+bridge latency and the shared write limit can stretch the timing.
+
+Example: SOS twice, with a 300 ms dot and 900 ms dash:
+
+```json
+{
+  "grouped_light_id": "group-id",
+  "repeat": 2,
+  "restore": true,
+  "steps": [
+    {"on":true,"brightness":80,"duration_ms":300}, {"on":false,"duration_ms":300},
+    {"on":true,"duration_ms":300}, {"on":false,"duration_ms":300},
+    {"on":true,"duration_ms":300}, {"on":false,"duration_ms":900},
+    {"on":true,"duration_ms":900}, {"on":false,"duration_ms":300},
+    {"on":true,"duration_ms":900}, {"on":false,"duration_ms":300},
+    {"on":true,"duration_ms":900}, {"on":false,"duration_ms":900},
+    {"on":true,"duration_ms":300}, {"on":false,"duration_ms":300},
+    {"on":true,"duration_ms":300}, {"on":false,"duration_ms":300},
+    {"on":true,"duration_ms":300}, {"on":false,"duration_ms":2100}
+  ]
+}
+```
+
+Use `effect_status` or `stop_effect` with the returned `job_id`. By default,
+the job tries to restore each lamp's power and any changed brightness after
+completion, stop or failure, skipping manual overrides. Set `restore: false`
+to leave the lights at the last step.
 
 ## Development
 
