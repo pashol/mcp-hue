@@ -5,8 +5,8 @@ Go container handles OAuth, talks to the bridge over local HTTPS, and runs
 timed animations without further requests from the client. No idle polling.
 
 Save scenes on the bridge, manage rooms and zones, configure automations,
-and listen for live changes. See [Tools](#tools) for examples and supported
-bridge settings.
+and listen for live changes. You can also [flash a room or zone in sync](#synchronized-group-pulses)
+with a custom pattern such as SOS. See [Tools](#tools) for the full list.
 
 Sign in with an **OpenID Connect (OIDC)** provider such as Google or
 Infomaniak. Infomaniak is the default, not a requirement. The included
@@ -228,20 +228,32 @@ memory and lights can remain at the last setting.
 
 ### Synchronized group pulses
 
-For `play_group_animation`, use the `grouped_light` service `rid` from
-`list_rooms` or `list_zones`. The group must contain 1–8 lights. Keep its
+Use `play_group_animation` when all lights should pulse together. For a
+wave that offsets each light by one step, use `play_animation` instead.
+
+Try asking your MCP client:
+
+> Flash SOS once in the living room at 80% brightness. Use 300 ms dots
+> and 900 ms dashes, then restore each light and check the job status.
+
+To call the tool directly, run `list_rooms` or `list_zones`, find the
+target by `metadata.name`, and look in its `services` array. Copy the
+`rid` where `rtype` is `grouped_light` into `grouped_light_id` below.
+The room or zone's own `id` won't work.
+
+The group must contain 1–8 lights. Keep its
 membership fixed during playback. Each of 1–32 steps sends one group command
 with zero transition. `on` and `duration_ms` (at least 200) are required;
 `brightness` (1–100) is optional. `repeat` counts entire cycles (default 1).
 Scheduled time including repeats cannot exceed one hour. Per-light checks,
 bridge latency and the shared write limit can stretch the timing.
 
-Example: SOS twice, with a 300 ms dot and 900 ms dash:
+Example: SOS once. Set `repeat` to `2` to play the entire sequence twice.
 
 ```json
 {
   "grouped_light_id": "group-id",
-  "repeat": 2,
+  "repeat": 1,
   "restore": true,
   "steps": [
     {"on":true,"brightness":80,"duration_ms":300}, {"on":false,"duration_ms":300},
