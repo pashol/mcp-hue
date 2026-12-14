@@ -26,10 +26,15 @@ type xyPoint struct {
 	Y float64 `json:"y"`
 }
 type frame struct {
+	On         *bool    `json:"on"`
+	Hold       int      `json:"duration_ms"`
 	Brightness *float64 `json:"brightness"`
 	XY         *xyPoint `json:"xy"`
 }
 type animationArgs struct {
+	Group    string   `json:"grouped_light_id"`
+	Repeat   *int     `json:"repeat"`
+	Restore  *bool    `json:"restore"`
 	IDs      []string `json:"light_ids"`
 	Duration int      `json:"duration"`
 	Interval int      `json:"interval_ms"`
@@ -38,6 +43,7 @@ type animationArgs struct {
 	JobID    string   `json:"job_id"`
 	frame
 }
+type hueRef struct{ RID, RType string }
 type hueLight struct {
 	ID          string
 	On          struct{ On bool }
@@ -150,7 +156,21 @@ var hueAliases = map[string]string{
 
 // Background calls use the same pinned transport, never a URL or token from tool arguments.
 func (t *animationTransport) bridge(id string, state map[string]any) (hueLight, error) {
-	var empty hueLight
+	r, err := t.requestResource("light", id, state)
+	return r.hueLight, err
+}
+
+type hueResource struct {
+	hueLight
+	Owner              hueRef
+	Children, Services []hueRef
+}
+
+func (t *animationTransport) requestResource(kind, id string, state map[string]any) (hueResource, error) {
+	var empty hueResource
+	if id == "" || len(id) > 64 || strings.ContainsAny(id, "./\\?#%") {
+		return empty, errors.New("invalid Hue resource ID")
+	}
 	method := "GET"
 	var payload []byte
 	if state != nil {
@@ -159,7 +179,7 @@ func (t *animationTransport) bridge(id string, state map[string]any) (hueLight, 
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, method, "https://"+os.Getenv("HUE_HOST")+hueRoot+"light/"+url.PathEscape(id), bytes.NewReader(payload))
+	req, err := http.NewRequestWithContext(ctx, method, "https://"+os.Getenv("HUE_HOST")+hueRoot+kind+"/"+url.PathEscape(id), bytes.NewReader(payload))
 	if err != nil {
 		return empty, errors.New("invalid Hue host")
 	}
@@ -171,7 +191,7 @@ func (t *animationTransport) bridge(id string, state map[string]any) (hueLight, 
 	}
 	defer res.Body.Close()
 	var reply struct {
-		Data   []hueLight
+		Data   []hueResource
 		Errors []json.RawMessage
 	}
 	if res.StatusCode != 200 || json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(&reply) != nil || reply.Errors == nil || len(reply.Errors) > 0 {
@@ -181,9 +201,73 @@ func (t *animationTransport) bridge(id string, state map[string]any) (hueLight, 
 		return empty, nil
 	}
 	if len(reply.Data) != 1 || reply.Data[0].ID != id {
-		return empty, errors.New("unknown light")
+		return empty, fmt.Errorf("unknown %s", kind)
 	}
 	return reply.Data[0], nil
+}
+
+func (t *animationTransport) groupLights(id string) ([]string, error) {
+	g, err := t.requestResource("grouped_light", id, nil)
+	if err != nil {
+		return nil, err
+	}
+	if g.Owner.RType != "room" && g.Owner.RType != "zone" {
+		return nil, errors.New("expected a room or zone grouped_light")
+	}
+	parent, err := t.requestResource(g.Owner.RType, g.Owner.RID, nil)
+	if err != nil {
+		return nil, err
+	}
+	seen := map[string]bool{}
+	var ids []string
+	for _, child := range parent.Children {
+		refs := []hueRef{child}
+		switch child.RType {
+		case "device":
+			device, err := t.requestResource("device", child.RID, nil)
+			if err != nil {
+				return nil, err
+			}
+			if len(device.Services) == 0 {
+				return nil, errors.New("missing device services")
+			}
+			refs = device.Services
+		case "light":
+		default:
+			return nil, errors.New("unknown group member")
+		}
+		for _, ref := range refs {
+			if ref.RType == "light" && !seen[ref.RID] {
+				seen[ref.RID] = true
+				ids = append(ids, ref.RID)
+			}
+		}
+	}
+	if len(ids) < 1 || len(ids) > 8 {
+		return nil, errors.New("group must contain 1–8 lights")
+	}
+	return ids, nil
+}
+
+func (a *animationArgs) validateGroup() error {
+	if len(a.Steps) < 1 || len(a.Steps) > 32 {
+		return errors.New("provide 1–32 steps")
+	}
+	if a.Repeat == nil {
+		n := 1
+		a.Repeat = &n
+	}
+	total := 0
+	for _, f := range a.Steps {
+		if f.On == nil || f.XY != nil || f.Hold < 200 || f.Hold > 3600000 {
+			return errors.New("each group step requires on and duration_ms 200–3600000")
+		}
+		total += f.Hold
+	}
+	if *a.Repeat < 1 || *a.Repeat > 3600000/total {
+		return errors.New("expected positive repeat and at most one hour total")
+	}
+	return nil
 }
 
 func (j *animation) summary() any {
@@ -224,6 +308,16 @@ func (t *animationTransport) command(kind string, a animationArgs) (any, error) 
 			a.Interval = 400
 		}
 	}
+	if kind == "play_group_animation" {
+		if err := a.validateGroup(); err != nil {
+			return nil, err
+		}
+		ids, err := t.groupLights(a.Group)
+		if err != nil {
+			return nil, err
+		}
+		a.IDs = ids
+	}
 	if len(a.IDs) < 1 || len(a.IDs) > 8 || a.Duration < 1 || a.Duration > 3600 || a.Interval < 200 || a.Interval > 10000 {
 		return nil, errors.New("expected 1–8 lights, 1–3600 seconds, interval 200–10000 ms")
 	}
@@ -237,7 +331,7 @@ func (t *animationTransport) command(kind string, a animationArgs) (any, error) 
 		a.Steps = []frame{{Brightness: &hi}, {Brightness: &lo}}
 	case "transition":
 		a.Steps = []frame{a.frame}
-	case "play_animation":
+	case "play_animation", "play_group_animation":
 		if len(a.Steps) < 1 || len(a.Steps) > 32 {
 			return nil, errors.New("provide 1–32 steps")
 		}
@@ -259,7 +353,7 @@ func (t *animationTransport) command(kind string, a animationArgs) (any, error) 
 		if err != nil {
 			return nil, err
 		}
-		if !l.On.On {
+		if !l.On.On && kind != "play_group_animation" {
 			return nil, errors.New("turn on selected lights first")
 		}
 		if l.Effects != nil && l.Effects.Status != "" && l.Effects.Status != "no_effect" {
@@ -279,7 +373,7 @@ func (t *animationTransport) command(kind string, a animationArgs) (any, error) 
 			}
 		}
 		for _, s := range a.Steps {
-			if s.Brightness == nil && s.XY == nil {
+			if kind != "play_group_animation" && s.Brightness == nil && s.XY == nil {
 				return nil, errors.New("empty frame")
 			}
 			if b := s.Brightness; b != nil && (l.Dimming == nil || *b < 1 || *b > 100) {
@@ -325,7 +419,7 @@ type expectedState struct {
 }
 
 func (s expectedState) matches(l hueLight) bool {
-	if !l.On.On {
+	if s.On == nil && !l.On.On || s.On != nil && *s.On != l.On.On {
 		return false
 	}
 	if s.effect != "" && (l.Effects == nil || l.Effects.Status != s.effect) {
@@ -344,6 +438,10 @@ func (s expectedState) matches(l hueLight) bool {
 }
 func (s expectedState) restore(l hueLight) map[string]any {
 	m := map[string]any{}
+	if s.On != nil {
+		m["on"] = map[string]bool{"on": l.On.On}
+		m["dynamics"] = map[string]int{"duration": 0}
+	}
 	if s.effect != "" {
 		m["effects"] = map[string]string{"effect": "no_effect"}
 	}
@@ -435,51 +533,96 @@ func (t *animationTransport) update(j *animation, i, step int, frac float64, s *
 	return err
 }
 
-func (t *animationTransport) run(j *animation) {
-	start := time.Now()
-	duration := time.Duration(j.args.Duration) * time.Second
-	interval := time.Duration(j.args.Interval) * time.Millisecond
-	if j.kind == "transition" {
-		interval = max(200*time.Millisecond, duration/100)
+func (t *animationTransport) groupStep(j *animation, states []expectedState, f frame) (time.Time, error) {
+	t.writes.Lock()
+	defer t.writes.Unlock()
+	if delay := time.Until(t.next); delay > 0 {
+		time.Sleep(delay)
 	}
-	states := make([]expectedState, len(j.original))
-	status, message := "finished", ""
-loop:
-	for step := 0; ; step++ {
-		frameStart := time.Now()
-		fraction := 1.0
-		if j.kind == "transition" {
-			fraction = min(1, float64(frameStart.Sub(start))/float64(duration))
-		}
-		for i := range states {
-			err := t.update(j, i, step, fraction, &states[i], false)
-			if err != nil {
-				status, message = "failed", err.Error()
-				if err == manualChange {
-					status = "stopped"
-				}
-				break loop
-			}
-		}
-		remaining := time.Until(start.Add(duration))
-		if j.kind == "transition" && fraction == 1 {
-			break
-		}
-		wait := min(remaining, time.Until(frameStart.Add(interval)))
-		if j.kind == "start_effect" {
-			wait = remaining
-		}
+	for i, l := range j.original {
 		select {
 		case <-j.stop:
-			status = "stopped"
-			break loop
-		case <-time.After(wait):
+			return time.Time{}, manualChange
+		default:
 		}
-		if j.kind != "transition" && time.Since(start) >= duration {
-			break
+		current, err := t.bridge(l.ID, nil)
+		if err != nil {
+			return time.Time{}, err
+		}
+		expected := states[i]
+		if expected.On == nil {
+			expected.On = &l.On.On
+		}
+		if f.Brightness != nil && expected.Brightness == nil {
+			expected.Brightness = &l.Dimming.Brightness
+		}
+		if !expected.matches(current) {
+			return time.Time{}, manualChange
 		}
 	}
-	if j.kind != "transition" || status != "finished" {
+	j.dispatch <- struct{}{}
+	defer func() { <-j.dispatch }()
+	select {
+	case <-j.stop:
+		return time.Time{}, manualChange
+	default:
+	}
+	body := map[string]any{"on": map[string]bool{"on": *f.On}, "dynamics": map[string]int{"duration": 0}}
+	if f.Brightness != nil {
+		body["dimming"] = map[string]float64{"brightness": *f.Brightness}
+	}
+	start := time.Now()
+	t.next = start.Add(200 * time.Millisecond)
+	if _, err := t.requestResource("grouped_light", j.args.Group, body); err != nil {
+		return start, err
+	}
+	for i := range states {
+		states[i].On = f.On
+		if f.Brightness != nil {
+			states[i].Brightness = f.Brightness
+		}
+	}
+	return start, nil
+}
+
+func (t *animationTransport) runGroup(j *animation, states []expectedState) error {
+	for range *j.args.Repeat {
+		for _, f := range j.args.Steps {
+			start, err := t.groupStep(j, states, f)
+			if err != nil {
+				return err
+			}
+			select {
+			case <-j.stop:
+				return manualChange
+			case <-time.After(time.Until(start.Add(time.Duration(f.Hold) * time.Millisecond))):
+			}
+		}
+	}
+	return nil
+}
+
+func (t *animationTransport) run(j *animation) {
+	states := make([]expectedState, len(j.original))
+	var err error
+	group := j.kind == "play_group_animation"
+	if group {
+		err = t.runGroup(j, states)
+	} else {
+		err = t.runLights(j, states)
+	}
+	status, message := "finished", ""
+	if err != nil {
+		status, message = "failed", err.Error()
+		if err == manualChange {
+			status = "stopped"
+		}
+	}
+	restore := j.kind != "transition" || status != "finished"
+	if group && j.args.Restore != nil {
+		restore = *j.args.Restore
+	}
+	if restore {
 		for i, s := range states {
 			if s == (expectedState{}) {
 				continue
@@ -493,4 +636,43 @@ loop:
 	t.mu.Lock()
 	j.status, j.message = status, message
 	t.mu.Unlock()
+}
+
+func (t *animationTransport) runLights(j *animation, states []expectedState) error {
+	start := time.Now()
+	duration := time.Duration(j.args.Duration) * time.Second
+	interval := time.Duration(j.args.Interval) * time.Millisecond
+	if j.kind == "transition" {
+		interval = max(200*time.Millisecond, duration/100)
+	}
+	for step := 0; ; step++ {
+		frameStart := time.Now()
+		fraction := 1.0
+		if j.kind == "transition" {
+			fraction = min(1, float64(frameStart.Sub(start))/float64(duration))
+		}
+		for i := range states {
+			err := t.update(j, i, step, fraction, &states[i], false)
+			if err != nil {
+				return err
+			}
+		}
+		remaining := time.Until(start.Add(duration))
+		if j.kind == "transition" && fraction == 1 {
+			break
+		}
+		wait := min(remaining, time.Until(frameStart.Add(interval)))
+		if j.kind == "start_effect" {
+			wait = remaining
+		}
+		select {
+		case <-j.stop:
+			return manualChange
+		case <-time.After(wait):
+		}
+		if j.kind != "transition" && time.Since(start) >= duration {
+			break
+		}
+	}
+	return nil
 }

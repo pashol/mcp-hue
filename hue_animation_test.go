@@ -1,6 +1,7 @@
 package service
 
 import (
+	"bytes"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -10,6 +11,160 @@ import (
 	"testing/synctest"
 	"time"
 )
+
+type groupBridge struct {
+	lights map[string]map[string]any
+	mode   string
+	writes []string
+	times  []time.Time
+}
+
+func (b *groupBridge) RoundTrip(r *http.Request) (*http.Response, error) {
+	path := strings.TrimPrefix(r.URL.Path, hueRoot)
+	var item any
+	if r.Method == "GET" {
+		switch path {
+		case "grouped_light/g":
+			item = json.RawMessage(`{"id":"g","owner":{"rtype":"room","rid":"r"}}`)
+		case "room/r":
+			item = json.RawMessage(`{"id":"r","children":[{"rtype":"device","rid":"d"}]}`)
+			if b.mode == "unknown" {
+				item = json.RawMessage(`{"id":"r","children":[{"rtype":"unknown","rid":"d"}]}`)
+			}
+		case "device/d":
+			refs := []map[string]string{}
+			for _, id := range strings.Split("ab", "") {
+				refs = append(refs, map[string]string{"rtype": "light", "rid": id})
+			}
+			if b.mode == "large" {
+				for _, id := range strings.Split("cdefghi", "") {
+					refs = append(refs, map[string]string{"rtype": "light", "rid": id})
+				}
+			}
+			item = map[string]any{"id": "d", "services": refs}
+		default:
+			item = b.lights[path]
+		}
+	} else {
+		defer r.Body.Close()
+		var body map[string]any
+		json.NewDecoder(r.Body).Decode(&body)
+		b.writes = append(b.writes, path)
+		b.times = append(b.times, time.Now())
+		if b.mode == "failure" && len(b.writes) == 2 {
+			return hueLocalResult(r, nil, io.ErrUnexpectedEOF)
+		}
+		for p, l := range b.lights {
+			if p == path || path == "grouped_light/g" {
+				for k, v := range body {
+					if k != "dynamics" {
+						l[k] = v
+					}
+				}
+			}
+		}
+	}
+	data, _ := json.Marshal(map[string]any{"errors": []any{}, "data": []any{item}})
+	return &http.Response{StatusCode: 200, Body: io.NopCloser(bytes.NewReader(data))}, nil
+}
+
+func TestHueAnimationGroup(t *testing.T) {
+	t.Setenv("HUE_HOST", "bridge")
+	for _, mode := range []string{"normal", "stop", "manual", "failure", "keep", "unknown", "large", "short", "zero", "overflow"} {
+		t.Run(mode, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				a := map[string]any{"id": "a", "on": map[string]any{"on": false}, "dimming": map[string]any{"brightness": 30.0}}
+				b := map[string]any{"id": "b", "on": map[string]any{"on": true}, "dimming": map[string]any{"brightness": 50.0}}
+				f := &groupBridge{mode: mode, lights: map[string]map[string]any{"light/a": a, "light/b": b}}
+				tr := newAnimationTransport(f).(*animationTransport)
+				body := `{"grouped_light_id":"g","repeat":2,"steps":[{"on":true,"brightness":80,"duration_ms":300},{"on":false,"duration_ms":900}]}`
+				switch mode {
+				case "short":
+					body = strings.Replace(body, "300", "199", 1)
+				case "zero":
+					body = strings.Replace(body, ":2", ":0", 1)
+				case "overflow":
+					body = strings.Replace(body, ":2", ":9223372036854775807", 1)
+				case "keep":
+					body = `{"restore":false,` + body[1:]
+				case "stop":
+					body = strings.Replace(body, "300", "30000", 1)
+				}
+				var args animationArgs
+				if err := json.Unmarshal([]byte(body), &args); err != nil {
+					t.Fatal(err)
+				}
+				job, err := tr.command("play_group_animation", args)
+				switch mode {
+				case "short", "zero", "overflow", "unknown", "large":
+					if err == nil || len(f.writes) != 0 {
+						t.Fatal("invalid job accepted")
+					}
+					return
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				ref := animationArgs{JobID: job.(map[string]any)["job_id"].(string)}
+				synctest.Wait()
+				tr.writes.Lock()
+				firstOK := len(f.writes) == 1 && a["on"].(map[string]any)["on"] == true && a["dimming"].(map[string]any)["brightness"] == 80.0
+				if mode == "manual" {
+					a["dimming"] = map[string]any{"brightness": 44.0}
+				}
+				tr.writes.Unlock()
+				if !firstOK {
+					t.Fatal("first pulse")
+				}
+				want := "finished"
+				switch mode {
+				case "manual":
+					want = "stopped"
+				case "stop":
+					if _, err := tr.command("flash", animationArgs{IDs: []string{"b"}}); err == nil {
+						t.Fatal("overlap")
+					}
+					tr.command("stop_effect", ref)
+					want = "stopped"
+				case "failure":
+					want = "failed"
+				}
+				time.Sleep(3 * time.Second)
+				synctest.Wait()
+				status, _ := tr.command("effect_status", ref)
+				if status.(map[string]any)["status"] != want {
+					t.Fatal(status)
+				}
+				if mode == "keep" {
+					if len(f.writes) != 4 || b["on"].(map[string]any)["on"] != false {
+						t.Fatal(f.writes, b)
+					}
+					return
+				}
+				if mode == "normal" {
+					if len(f.times) != 6 {
+						t.Fatal(f.writes)
+					}
+					for i, ms := range []int64{300, 900, 300, 900} {
+						if f.writes[i] != "grouped_light/g" || f.times[i+1].Sub(f.times[i]).Milliseconds() != ms {
+							t.Fatal(f.writes, f.times)
+						}
+					}
+				}
+				if b["on"].(map[string]any)["on"] != true || b["dimming"].(map[string]any)["brightness"] != 50.0 {
+					t.Fatal(b)
+				}
+				if mode == "manual" {
+					if a["dimming"].(map[string]any)["brightness"] != 44.0 {
+						t.Fatal(a)
+					}
+				} else if a["on"].(map[string]any)["on"] != false || a["dimming"].(map[string]any)["brightness"] != 30.0 {
+					t.Fatal(a)
+				}
+			})
+		})
+	}
+}
 
 type fakeHue struct {
 	mu     sync.Mutex
