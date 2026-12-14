@@ -415,7 +415,8 @@ func (t *animationTransport) command(kind string, a animationArgs) (any, error) 
 
 type expectedState struct {
 	frame
-	effect string
+	effect  string
+	pending *frame // group command with an uncertain outcome
 }
 
 func (s expectedState) matches(l hueLight) bool {
@@ -496,6 +497,23 @@ func (t *animationTransport) update(j *animation, i, step int, frac float64, s *
 	if err != nil {
 		return err
 	}
+	if f := s.pending; f != nil && restore {
+		// A rejected group write can still change some lamps or fields.
+		// Accept only the prior or attempted value of each affected field.
+		if current.On.On == *f.On {
+			s.On = f.On
+		} else if s.On == nil {
+			s.On = &l.On.On
+		}
+		if f.Brightness != nil && current.Dimming != nil && math.Abs(current.Dimming.Brightness-*f.Brightness) <= .6 {
+			s.Brightness = f.Brightness
+		} else if f.Brightness != nil && s.Brightness == nil {
+			s.Brightness = &l.Dimming.Brightness
+		}
+		if current.On.On == l.On.On && (s.Brightness == nil || current.Dimming != nil && math.Abs(current.Dimming.Brightness-l.Dimming.Brightness) <= .6) {
+			return nil
+		}
+	}
 	if !s.matches(current) {
 		return manualChange
 	}
@@ -574,6 +592,9 @@ func (t *animationTransport) groupStep(j *animation, states []expectedState, f f
 	start := time.Now()
 	t.next = start.Add(200 * time.Millisecond)
 	if _, err := t.requestResource("grouped_light", j.args.Group, body); err != nil {
+		for i := range states {
+			states[i].pending = &f
+		}
 		return start, err
 	}
 	for i := range states {

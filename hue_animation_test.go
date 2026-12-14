@@ -51,6 +51,11 @@ func (b *groupBridge) RoundTrip(r *http.Request) (*http.Response, error) {
 		json.NewDecoder(r.Body).Decode(&body)
 		b.writes = append(b.writes, path)
 		b.times = append(b.times, time.Now())
+		if b.mode == "partial" && len(b.writes) == 1 {
+			b.lights["light/a"]["on"] = body["on"]
+			b.lights["light/a"]["dimming"] = body["dimming"]
+			return hueLocalResult(r, nil, io.ErrUnexpectedEOF)
+		}
 		if b.mode == "failure" && len(b.writes) == 2 {
 			return hueLocalResult(r, nil, io.ErrUnexpectedEOF)
 		}
@@ -70,7 +75,7 @@ func (b *groupBridge) RoundTrip(r *http.Request) (*http.Response, error) {
 
 func TestHueAnimationGroup(t *testing.T) {
 	t.Setenv("HUE_HOST", "bridge")
-	for _, mode := range []string{"normal", "stop", "manual", "failure", "keep", "unknown", "large", "short", "zero", "overflow"} {
+	for _, mode := range []string{"normal", "stop", "manual", "failure", "partial", "keep", "unknown", "large", "short", "zero", "overflow"} {
 		t.Run(mode, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				a := map[string]any{"id": "a", "on": map[string]any{"on": false}, "dimming": map[string]any{"brightness": 30.0}}
@@ -107,6 +112,15 @@ func TestHueAnimationGroup(t *testing.T) {
 				}
 				ref := animationArgs{JobID: job.(map[string]any)["job_id"].(string)}
 				synctest.Wait()
+				if mode == "partial" {
+					time.Sleep(time.Second)
+					synctest.Wait()
+					status, _ := tr.command("effect_status", ref)
+					if status.(map[string]any)["status"] != "failed" || a["on"].(map[string]any)["on"] != false || a["dimming"].(map[string]any)["brightness"] != 30.0 || len(f.writes) != 2 {
+						t.Fatal(status, a, f.writes)
+					}
+					return
+				}
 				tr.writes.Lock()
 				firstOK := len(f.writes) == 1 && a["on"].(map[string]any)["on"] == true && a["dimming"].(map[string]any)["brightness"] == 80.0
 				if mode == "manual" {
